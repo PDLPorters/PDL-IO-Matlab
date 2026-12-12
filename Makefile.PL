@@ -114,11 +114,11 @@ distcleanall: distclean
 $hash{META_MERGE} = {
   "meta-spec" => { version => 2 },
   resources => {
-    bugtracker  => {web=>'https://github.com/jlapeyre/PDL-IO-Matlab/issues'},
+    bugtracker  => {web=>'https://github.com/PDLPorters/PDL-IO-Matlab/issues'},
     repository  => {
-       url => 'git://github.com/jlapeyre/PDL-IO-Matlab.git',
+       url => 'git://github.com/PDLPorters/PDL-IO-Matlab.git',
        type => 'git',
-       web => 'https://github.com/jlapeyre/PDL-IO-Matlab',
+       web => 'https://github.com/PDLPorters/PDL-IO-Matlab',
     },
     x_IRC => 'irc://irc.perl.org/#pdl',
   },
