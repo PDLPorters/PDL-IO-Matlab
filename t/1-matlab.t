@@ -80,6 +80,8 @@ for my $format ('MAT5', PDL::IO::Matlab::_have_hdf5() ? 'MAT73' : ()) {
 }
 eval { matlab_write('tst.mat', cdouble(1,2)) };
 like $@, qr/No matlab class/, 'unsupported type throws';
+eval { matlab_write('tst.mat', indx(1,2)) };
+like $@, qr/indx.*convert/, 'indx throws';
 
 if (PDL::IO::Matlab::_have_hdf5()) {
   matlab_write('tst.mat', 'MAT73', zeroes(10));

@@ -98,12 +98,14 @@ my %Inv_format_list =  (
    );
 
 # whether libmatio can write MAT73: only known at run time, as matio.h doesn't say
+my $have_hdf5;
 sub _have_hdf5 {
+    return $have_hdf5 if defined $have_hdf5;
     require File::Temp;
     my $dir = File::Temp::tempdir(CLEANUP => 1);
-    my $handle = _mat_create_ver("$dir/t.mat", '', $Format_list{MAT73}, 0) or return 0;
-    _mat_close($handle);
-    1;
+    my $handle = _mat_create_ver("$dir/t.mat", '', $Format_list{MAT73}, 0);
+    _mat_close($handle) if $handle;
+    $have_hdf5 = $handle ? 1 : 0;
 }
 
 # non-OO functions
