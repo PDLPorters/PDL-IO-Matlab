@@ -60,7 +60,6 @@ if (check_lib(lib => 'matio')) {
   print "Found matio with pkg; got inc=($inc) libs=($libs)\n";
 } else {
   $inc .= " -DDISTRO_MATIO";
-  $libs .= ' -lmatio';
   print "Not found matio; got inc=($inc) libs=($libs)\n";
   %object = (OBJECT  =>  ' Matlab$(OBJ_EXT) matio_obj$(OBJ_EXT) ');
   if ( not -e "$matio_top_level/src/matio_pubconf.h" ) {
