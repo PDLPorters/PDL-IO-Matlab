@@ -23,4 +23,3 @@ jobs:
       - uses: PDLPorters/devops/github-actions/irc-notifications@master
         with:
           target-notifications: true
-          repository_owner: jlapeyre

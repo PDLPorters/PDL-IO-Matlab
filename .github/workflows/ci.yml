@@ -63,5 +63,4 @@ jobs:
       - uses: PDLPorters/devops/github-actions/irc-notifications@master
         with:
           target-build-status: true
-          repository_owner: jlapeyre
           needs: ${{ toJSON(needs) }}
