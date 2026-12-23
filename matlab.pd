@@ -73,8 +73,6 @@ this module.
 
 =cut
 
-$PDL::onlinedoc->scan(__FILE__) if $PDL::onlinedoc;
-
 use strict;
 use warnings;
 
