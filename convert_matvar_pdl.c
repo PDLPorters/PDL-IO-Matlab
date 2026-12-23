@@ -1,13 +1,13 @@
 #include <pdl.h>
 
-static char *matvar_class_type_desc[16] = 
+static char *matvar_class_type_desc[18] =
   {"Undefined","Cell Array","Structure",
    "Object","Character Array","Sparse Array","Double Precision Array",
    "Single Precision Array", "8-bit, signed integer array",
    "8-bit, unsigned integer array","16-bit, signed integer array",
    "16-bit, unsigned integer array","32-bit, signed integer array",
    "32-bit, unsigned integer array","64-bit, signed integer array",
-   "64-bit, unsigned integer array"
+   "64-bit, unsigned integer array", "Function", "Opaque"
   };
 
 
@@ -32,43 +32,47 @@ static char *matvar_class_type_desc[16] =
 /* }; */
 
 
-static int  matvar_class_to_pdl_type[16] = 
-/*      0       1       2       3   */
-     { -1,     -1,     -1,     -1,
+/* -1: no corresponding PDL type */
+static int matvar_class_to_pdl_type(enum matio_classes class_type) {
+  switch (class_type) {
+    case MAT_C_DOUBLE: return PDL_D;
+    case MAT_C_SINGLE: return PDL_F;
+    case MAT_C_INT8:   return PDL_SB;
+    case MAT_C_UINT8:  return PDL_B;
+    case MAT_C_INT16:  return PDL_S;
+    case MAT_C_UINT16: return PDL_US;
+    case MAT_C_INT32:  return PDL_L;
+    case MAT_C_UINT32: return PDL_UL;
+    case MAT_C_INT64:  return PDL_LL;
+    case MAT_C_UINT64: return PDL_ULL;
+    default:           return -1;
+  }
+}
 
-/*      4       5       6       7   */
-       -1,     -1,  PDL_D,  PDL_F,
-
-/*      8       9      10       11   */
-    PDL_B,  PDL_B,  PDL_S,  PDL_US,
-
-/*     12      13      14       15   */
-    PDL_L,     -1,     -1,      -1
-  };
-
-
-static int  pdl_type_to_matvar_type[] =
-  {
-    [PDL_B]  = MAT_T_INT8,
-    [PDL_S]  = MAT_T_INT16,
-    [PDL_US] = MAT_T_UINT16,
-    [PDL_L]  = MAT_T_INT32,
-    [PDL_LL] = MAT_T_INT32,
-    [PDL_F]  = MAT_T_SINGLE,
-    [PDL_D]  = MAT_T_DOUBLE,
-  };
-
-static int  pdl_type_to_matvar_class[] =
-  {
-    [PDL_B]  = MAT_C_INT8,
-    [PDL_S]  = MAT_C_INT16,
-    [PDL_US] = MAT_C_UINT16,
-    [PDL_L]  = MAT_C_INT32,
-    [PDL_LL] = MAT_C_INT32,
-    [PDL_F]  = MAT_C_SINGLE,
-    [PDL_D]  = MAT_C_DOUBLE,
-  };
-
+/* returns 0 if there is no corresponding Matlab type */
+static int pdl_type_to_matvar(int datatype, enum matio_classes *class_type,
+                              enum matio_types *data_type) {
+#define PDL_MATVAR_TYPE(pdltype, name) \
+    case pdltype: *class_type = MAT_C_##name; *data_type = MAT_T_##name; return 1;
+  switch (datatype) {
+    PDL_MATVAR_TYPE(PDL_SB,  INT8)
+    PDL_MATVAR_TYPE(PDL_B,   UINT8)
+    PDL_MATVAR_TYPE(PDL_S,   INT16)
+    PDL_MATVAR_TYPE(PDL_US,  UINT16)
+    PDL_MATVAR_TYPE(PDL_L,   INT32)
+    PDL_MATVAR_TYPE(PDL_UL,  UINT32)
+    PDL_MATVAR_TYPE(PDL_LL,  INT64)
+    PDL_MATVAR_TYPE(PDL_ULL, UINT64)
+    PDL_MATVAR_TYPE(PDL_F,   SINGLE)
+    PDL_MATVAR_TYPE(PDL_D,   DOUBLE)
+    case PDL_IND:
+      *class_type = sizeof(PDL_Indx) == 8 ? MAT_C_INT64 : MAT_C_INT32;
+      *data_type  = sizeof(PDL_Indx) == 8 ? MAT_T_INT64 : MAT_T_INT32;
+      return 1;
+    default: return 0;
+  }
+#undef PDL_MATVAR_TYPE
+}
 
 static void delete_matvar_to_pdl_data(pdl* p, size_t param)
 {
@@ -115,7 +119,7 @@ static pdl* matvar_to_pdl (matvar_t * matvar, int onedr) {
     else  for(i=0;i<ndims;i++) dims[i] = matvar->dims[i];
   }
   else for(i=0;i<ndims;i++) dims[i] = matvar->dims[i];
-  if ( 0 > (pdl_data_type = matvar_class_to_pdl_type[matvar->class_type] )) {
+  if ( 0 > (pdl_data_type = matvar_class_to_pdl_type(matvar->class_type) )) {
     fprintf(stderr, "matvar_to_pdl: matlab data class is '%s'\n",matvar_class_type_desc[matvar->class_type]);
     barf("matvar_to_pdl: No pdl data type corresponding to this class type.");}
   ndarray = my_pdl_wrap(matvar->data, pdl_data_type, dims, ndims,
@@ -139,10 +143,14 @@ pdl * convert_next_matvar_to_pdl (mat_t * matfp,  matvar_t ** matvar, int onedr)
 matvar_t * pdl_to_matvar (pdl * ndarray, char *varname, int onedw) {
   int ndims = ndarray->ndims;
   matvar_t *matvar;
-  int i, matvar_class_type, matvar_data_type;
+  int i;
+  enum matio_classes matvar_class_type;
+  enum matio_types matvar_data_type;
   int opt =  MAT_F_DONT_COPY_DATA;
   size_t * dims;
   int tmp;
+  if (!pdl_type_to_matvar(ndarray->datatype, &matvar_class_type, &matvar_data_type))
+    barf("pdl_to_matvar: No matlab class corresponding to this pdl data type.");
   dims = (size_t *)malloc(sizeof(size_t) * (ndims+1));
   for(i=0;i<ndims;i++) dims[i] = ndarray->dims[i];
   if (ndims == 1 ) {
@@ -157,8 +165,6 @@ matvar_t * pdl_to_matvar (pdl * ndarray, char *varname, int onedw) {
       dims[1] = tmp;
      }
   }
-  matvar_class_type = pdl_type_to_matvar_class[ndarray->datatype];
-  matvar_data_type  = pdl_type_to_matvar_type[ndarray->datatype];
   matvar = Mat_VarCreate(varname,matvar_class_type, matvar_data_type,
                          ndims, dims, ndarray->data, opt);
   free(dims);

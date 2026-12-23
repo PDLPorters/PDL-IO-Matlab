@@ -64,6 +64,23 @@ END { unlink 'tst.mat' }
 is_pdl $x,zeroes(10), 'matlab_read matlab_write 1';
 is_pdl $y,ones(5), 'matlab_read matlab_write 2';
 
+my @type_values = (
+  [sbyte, -128, 127], [byte, 1, 200], [short, -32768, 32767], [ushort, 1, 65535],
+  [long, -2147483648, 2147483647], [ulong, 1, 4294967295],
+  [longlong, -2, 5000000000], [ulonglong, 1, 5000000000],
+  [float, -0.5, 2], [double, -0.5, 1e300],
+);
+for my $format ('MAT5', PDL::IO::Matlab::_have_hdf5() ? 'MAT73' : ()) {
+  for (@type_values) {
+    my ($type, @values) = @$_;
+    my $in = pdl($type, @values, 3);
+    matlab_write('tst.mat', $format, $in);
+    is_pdl scalar(matlab_read('tst.mat')), $in, "$format $type round trip";
+  }
+}
+eval { matlab_write('tst.mat', cdouble(1,2)) };
+like $@, qr/No matlab class/, 'unsupported type throws';
+
 if (PDL::IO::Matlab::_have_hdf5()) {
   matlab_write('tst.mat', 'MAT73', zeroes(10));
   ($x) = matlab_read('tst.mat');
