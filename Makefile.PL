@@ -79,14 +79,14 @@ my %more_items = (
     CONFIGURE_REQUIRES => {
         'Devel::CheckLib' => '1.14',
         'ExtUtils::MakeMaker' => '6.64', # TEST_REQUIRES
-        'PDL' => '2.043',
+        'PDL' => '2.097',
     },
     TEST_REQUIRES => {
         'Test::More' => '0.88', # done_testing
         'Test::PDL' => '0.21',
     },
     PREREQ_PM => {
-        'PDL' => '2.043',
+        'PDL' => '2.097',
     },
     # note the file below that matio Makefile fails to clean.
     clean               => { FILES => ' PDL-IO-Matlab-* Matlab.* tst.mat testf.mat ' . 

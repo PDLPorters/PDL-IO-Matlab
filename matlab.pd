@@ -97,6 +97,17 @@ my %Inv_format_list =  (
     2 => 'MAT4'
    );
 
+# whether libmatio can write MAT73: only known at run time, as matio.h doesn't say
+my $have_hdf5;
+sub _have_hdf5 {
+    return $have_hdf5 if defined $have_hdf5;
+    require File::Temp;
+    my $dir = File::Temp::tempdir(CLEANUP => 1);
+    my $handle = _mat_create_ver("$dir/t.mat", '', $Format_list{MAT73}, 0);
+    _mat_close($handle) if $handle;
+    $have_hdf5 = $handle ? 1 : 0;
+}
+
 # non-OO functions
 
 =head1 FUNCTIONS
@@ -360,7 +371,9 @@ sub open {
     else {
         barf "PDL::IO::Matlab::open unknown mode '$mode'";
     }
-    barf "PDL::IO::Matlab::open Can't open '$filename' in mode $mode" unless $handle;
+    barf "PDL::IO::Matlab::open Can't open '$filename' in mode $mode".
+        ($mode eq 'w' && $self->get_format eq 'MAT73' ? ' (does libmatio have HDF5 support?)' : '')
+        unless $handle;
     $self->set_handle($handle);
     $self->get_format || $self->set_format($self->get_version);
     $self;
@@ -790,17 +803,6 @@ _mat_close( handle )
   OUTPUT:
   RETVAL
 
-int
-_have_hdf5()
-  CODE:
-#if defined(HAVE_HDF5) && HAVE_HDF5 && defined(MAT73) && MAT73
-  RETVAL = 1;
-#else
-  RETVAL = 0;
-#endif
-  OUTPUT:
-  RETVAL
-
 ');
 
 
@@ -817,13 +819,11 @@ _mat_create_ver( matname, hdr_str, mat_file_ver_in, header_flag)
  enum mat_ft mat_file_ver;
  switch (mat_file_ver_in)
     {
-#if defined(MAT73) && MAT73
      case $MAT_FT_MAT73:
               {
                 mat_file_ver = MAT_FT_MAT73;
                 break;
               }
-#endif
      case $MAT_FT_MAT5:
               {
                 mat_file_ver = MAT_FT_MAT5;
@@ -853,7 +853,6 @@ _mat_get_version(matfp)
  enum mat_ft mat_file_ver;
  int retval;
  mat_file_ver = Mat_GetVersion(matfp);
- /* fprintf(stderr, \"in C vers %d\", mat_file_ver); */
  /* This could be done much more easily ! */
  switch (mat_file_ver)
     {
@@ -958,7 +957,11 @@ int onedr
 PPCODE:
 pdl * retpdl;
 matvar_t * matvar;
-retpdl = convert_next_matvar_to_pdl(matfp, &matvar, onedr);
+char *err = convert_next_matvar_to_pdl(matfp, &matvar, onedr, &retpdl);
+if (err) {
+  Mat_VarFree(matvar);
+  barf("%s", err);
+}
 SV * s = sv_newmortal();
 SV * p = sv_newmortal();
 if (retpdl != NULL) PDL->SetSV_PDL(p,retpdl);
@@ -977,7 +980,8 @@ char * varname
 int oned
 int compress
 CODE:
-RETVAL = write_pdl_to_matlab_file (mat, ndarray, varname, oned, compress);
+char *err = write_pdl_to_matlab_file (mat, ndarray, varname, oned, compress, &RETVAL);
+if (err) barf("%s", err);
 OUTPUT:
 RETVAL
 
