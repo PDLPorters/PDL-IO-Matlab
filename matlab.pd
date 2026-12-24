@@ -853,7 +853,6 @@ _mat_get_version(matfp)
  enum mat_ft mat_file_ver;
  int retval;
  mat_file_ver = Mat_GetVersion(matfp);
- /* fprintf(stderr, \"in C vers %d\", mat_file_ver); */
  /* This could be done much more easily ! */
  switch (mat_file_ver)
     {
@@ -958,7 +957,11 @@ int onedr
 PPCODE:
 pdl * retpdl;
 matvar_t * matvar;
-retpdl = convert_next_matvar_to_pdl(matfp, &matvar, onedr);
+char *err = convert_next_matvar_to_pdl(matfp, &matvar, onedr, &retpdl);
+if (err) {
+  Mat_VarFree(matvar);
+  barf("%s", err);
+}
 SV * s = sv_newmortal();
 SV * p = sv_newmortal();
 if (retpdl != NULL) PDL->SetSV_PDL(p,retpdl);
@@ -977,7 +980,8 @@ char * varname
 int oned
 int compress
 CODE:
-RETVAL = write_pdl_to_matlab_file (mat, ndarray, varname, oned, compress);
+char *err = write_pdl_to_matlab_file (mat, ndarray, varname, oned, compress, &RETVAL);
+if (err) barf("%s", err);
 OUTPUT:
 RETVAL
 

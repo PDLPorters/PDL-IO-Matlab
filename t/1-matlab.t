@@ -83,6 +83,20 @@ like $@, qr/No matlab class/, 'unsupported type throws';
 eval { matlab_write('tst.mat', indx(1,2)) };
 like $@, qr/indx.*convert/, 'indx throws';
 
+{ # a file with all sorts of variables
+  my $mat = PDL::IO::Matlab->new('matio-1.5.30/test/datasets/matio_test_cases_compressed_le.mat', '<');
+  my %errors;
+  while (1) {
+    my ($err) = eval { $mat->read_next };
+    if ($@) { $errors{$1}++ if $@ =~ /matvar_to_pdl: (.*?)\.? at /; next }
+    last if $err;
+  }
+  $mat->close;
+  ok $errors{'Complex matlab variables not supported'}, 'reading complex throws';
+  ok $errors{"No pdl data type corresponding to matlab data class '$_'"}, "reading $_ throws"
+    for 'Structure', 'Cell Array', 'Character Array', 'Sparse Array';
+}
+
 if (PDL::IO::Matlab::_have_hdf5()) {
   matlab_write('tst.mat', 'MAT73', zeroes(10));
   ($x) = matlab_read('tst.mat');

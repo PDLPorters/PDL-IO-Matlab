@@ -1,14 +1,32 @@
 #include <pdl.h>
 
-static char *matvar_class_type_desc[] =
-  {"Undefined","Cell Array","Structure",
-   "Object","Character Array","Sparse Array","Double Precision Array",
-   "Single Precision Array", "8-bit, signed integer array",
-   "8-bit, unsigned integer array","16-bit, signed integer array",
-   "16-bit, unsigned integer array","32-bit, signed integer array",
-   "32-bit, unsigned integer array","64-bit, signed integer array",
-   "64-bit, unsigned integer array", "Function", "Opaque"
-  };
+/* Functions here return NULL for success, else an error message, so that only
+   XS code calls barf. */
+
+#define NO_PDL_TYPE(desc) \
+  "matvar_to_pdl: No pdl data type corresponding to matlab data class '" desc "'"
+/* indexed by enum matio_classes */
+static char *matvar_class_no_pdl_type[] = {
+  NO_PDL_TYPE("Undefined"),
+  NO_PDL_TYPE("Cell Array"),
+  NO_PDL_TYPE("Structure"),
+  NO_PDL_TYPE("Object"),
+  NO_PDL_TYPE("Character Array"),
+  NO_PDL_TYPE("Sparse Array"),
+  NO_PDL_TYPE("Double Precision Array"),
+  NO_PDL_TYPE("Single Precision Array"),
+  NO_PDL_TYPE("8-bit, signed integer array"),
+  NO_PDL_TYPE("8-bit, unsigned integer array"),
+  NO_PDL_TYPE("16-bit, signed integer array"),
+  NO_PDL_TYPE("16-bit, unsigned integer array"),
+  NO_PDL_TYPE("32-bit, signed integer array"),
+  NO_PDL_TYPE("32-bit, unsigned integer array"),
+  NO_PDL_TYPE("64-bit, signed integer array"),
+  NO_PDL_TYPE("64-bit, unsigned integer array"),
+  NO_PDL_TYPE("Function"),
+  NO_PDL_TYPE("Opaque")
+};
+#undef NO_PDL_TYPE
 
 
 /* enum matio_classes { */
@@ -49,7 +67,6 @@ static int matvar_class_to_pdl_type(enum matio_classes class_type) {
   }
 }
 
-/* returns NULL for success, else an error message */
 static char *pdl_type_to_matvar(int datatype, enum matio_classes *class_type,
                                 enum matio_types *data_type) {
 #define PDL_MATVAR_TYPE(pdltype, name) \
@@ -97,15 +114,16 @@ static pdl* my_pdl_wrap(void *data, int datatype, PDL_Indx dims[],
   return npdl;
 }
 
-static pdl* matvar_to_pdl (matvar_t * matvar, int onedr) {
+static char *matvar_to_pdl (matvar_t * matvar, int onedr, pdl **ndarray) {
   int ndims = matvar->rank;
-  pdl * ndarray;
   int i, pdl_data_type;
   PDL_Indx * dims;
   if ( matvar->isComplex )
-    barf("matvar_to_pdl: Complex matlab variables not supported.");
+    return "matvar_to_pdl: Complex matlab variables not supported.";
+  pdl_data_type = matvar_class_to_pdl_type(matvar->class_type);
+  if ( pdl_data_type < 0 || pdl_data_type >= PDL_NTYPES )
+    return matvar_class_no_pdl_type[matvar->class_type];
   dims = (PDL_Indx *)malloc(sizeof(PDL_Indx) * ndims);
-  //  fprintf(stderr, "ONEDR %d\n", onedr);
   if (ndims == 2 && onedr != 0 ) {
     if (matvar->dims[0] == 1) {
       ndims = 1;
@@ -118,30 +136,28 @@ static pdl* matvar_to_pdl (matvar_t * matvar, int onedr) {
     else  for(i=0;i<ndims;i++) dims[i] = matvar->dims[i];
   }
   else for(i=0;i<ndims;i++) dims[i] = matvar->dims[i];
-  if ( PDL_INVALID == (pdl_data_type = matvar_class_to_pdl_type(matvar->class_type) )) {
-    fprintf(stderr, "matvar_to_pdl: matlab data class is '%s'\n",matvar_class_type_desc[matvar->class_type]);
-    barf("matvar_to_pdl: No pdl data type corresponding to this class type.");}
-  ndarray = my_pdl_wrap(matvar->data, pdl_data_type, dims, ndims,
-                       delete_matvar_to_pdl_data, 0);
+  *ndarray = my_pdl_wrap(matvar->data, pdl_data_type, dims, ndims,
+                         delete_matvar_to_pdl_data, 0);
   matvar->mem_conserve = 1; // prevent matio freeing memory for data
   free(dims);
-  return ndarray;
+  return NULL;
 }
 
-pdl * convert_next_matvar_to_pdl (mat_t * matfp,  matvar_t ** matvar, int onedr) {
+/* at the end of the file, sets *matvar and *ndarray to NULL */
+char *convert_next_matvar_to_pdl (mat_t * matfp,  matvar_t ** matvar, int onedr, pdl **ndarray) {
+  *ndarray = NULL;
   *matvar = Mat_VarReadNext(matfp);
   if (*matvar == NULL )
     return NULL;
-  return matvar_to_pdl(*matvar,onedr); // calling code must call Mat_VarFree(matvar)
+  return matvar_to_pdl(*matvar,onedr,ndarray); // calling code must call Mat_VarFree(matvar), also after an error
 }
 
 /*******************************************************
  *  pdl to matvar
  *******************************************************/
 
-matvar_t * pdl_to_matvar (pdl * ndarray, char *varname, int onedw) {
+char *pdl_to_matvar (pdl * ndarray, char *varname, int onedw, matvar_t **matvar) {
   int ndims = ndarray->ndims;
-  matvar_t *matvar;
   int i;
   enum matio_classes matvar_class_type;
   enum matio_types matvar_data_type;
@@ -149,7 +165,7 @@ matvar_t * pdl_to_matvar (pdl * ndarray, char *varname, int onedw) {
   size_t * dims;
   int tmp;
   char *err = pdl_type_to_matvar(ndarray->datatype, &matvar_class_type, &matvar_data_type);
-  if (err) barf("%s", err);
+  if (err) return err;
   dims = (size_t *)malloc(sizeof(size_t) * (ndims+1));
   for(i=0;i<ndims;i++) dims[i] = ndarray->dims[i];
   if (ndims == 1 ) {
@@ -164,19 +180,20 @@ matvar_t * pdl_to_matvar (pdl * ndarray, char *varname, int onedw) {
       dims[1] = tmp;
      }
   }
-  matvar = Mat_VarCreate(varname,matvar_class_type, matvar_data_type,
-                         ndims, dims, ndarray->data, opt);
+  *matvar = Mat_VarCreate(varname,matvar_class_type, matvar_data_type,
+                          ndims, dims, ndarray->data, opt);
   free(dims);
-  return matvar;
+  return NULL;
 }
 
-int write_pdl_to_matlab_file (mat_t *mat, pdl *ndarray, char *varname, int onedw,
-                              int compress) {
+/* sets *retval to the return value of Mat_VarWrite */
+char *write_pdl_to_matlab_file (mat_t *mat, pdl *ndarray, char *varname, int onedw,
+                                int compress, int *retval) {
   matvar_t * matvar;
-  matvar = pdl_to_matvar(ndarray,varname,onedw);
-  int retval;
-  if ( compress == 1 ) retval =  Mat_VarWrite(mat, matvar, MAT_COMPRESSION_ZLIB);
-  else retval =  Mat_VarWrite(mat, matvar, MAT_COMPRESSION_NONE);
+  char *err = pdl_to_matvar(ndarray,varname,onedw,&matvar);
+  if (err) return err;
+  if ( compress == 1 ) *retval =  Mat_VarWrite(mat, matvar, MAT_COMPRESSION_ZLIB);
+  else *retval =  Mat_VarWrite(mat, matvar, MAT_COMPRESSION_NONE);
   Mat_VarFree(matvar);
-  return retval;
+  return NULL;
 }
