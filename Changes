@@ -1,3 +1,6 @@
+- Enable MAT73 writing again, fix integer types (#5) - thanks @goosh-gh
+- fix linking with bundled matio (#6) - thanks @goosh-gh
+
 0.008 2026-08-31
 - fix test failure if 1.6+ (#4) - thanks @sebastic
 
