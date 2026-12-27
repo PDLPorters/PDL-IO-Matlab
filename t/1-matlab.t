@@ -86,6 +86,7 @@ like $@, qr/indx.*convert/, 'indx throws';
 { # a file with all sorts of variables
   my $mat = PDL::IO::Matlab->new('matio-1.5.30/test/datasets/matio_test_cases_compressed_le.mat', '<');
   my %errors;
+  local $SIG{__WARN__} = sub {}; # unsupported values inside structs and cells
   while (1) {
     my ($err) = eval { $mat->read_next };
     if ($@) { $errors{$1}++ if $@ =~ /matvar_to_pdl: (.*?)\.? at /; next }
@@ -94,7 +95,7 @@ like $@, qr/indx.*convert/, 'indx throws';
   $mat->close;
   ok $errors{'Complex matlab variables not supported'}, 'reading complex throws';
   ok $errors{"No pdl data type corresponding to matlab data class '$_'"}, "reading $_ throws"
-    for 'Structure', 'Cell Array', 'Character Array', 'Sparse Array';
+    for 'Sparse Array';
 }
 
 if (PDL::IO::Matlab::_have_hdf5()) {

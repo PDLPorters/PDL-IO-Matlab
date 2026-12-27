@@ -48,7 +48,9 @@ This module provides routines to read and write pdls to and from
 data files in Matlab formats. The module uses the matio C library.
 Both functional and OO interface are provided.
 
-Only real, multi-dimensional arrays corresponding to PDL data types are supported.
+Real, multi-dimensional arrays corresponding to PDL data types can be read and
+written. Structs, cell arrays and character arrays can be read, see
+L</Matlab and Perl values>.
 Compression for both reading and writing is supported.
 
 See the section L</CAVEATS> for important information on potential problems when using
@@ -118,7 +120,7 @@ The functional interface.
 
 =for ref
 
-Return all arrays in C<$filename>
+Return all variables in C<$filename>
 
 =for usage
 
@@ -130,7 +132,8 @@ Return all arrays in C<$filename>
  # to 1-d arrays.
  @pdls = matlab_read($filename, { onedr => 0 } );
 
-Reads all data in the file C<$filename>.
+Reads all data in the file C<$filename>. See L</Matlab and Perl values> for
+what is returned.
 Formats 4, 5, and 7.3 are supported. Options
 are passed to L</B<new>>.
 
@@ -230,6 +233,42 @@ sub matlab_print_info {
     $mat->print_all_var_info(@_);
     $mat->close;
 }
+
+=head1 Matlab and Perl values
+
+=over
+
+=item numeric and logical arrays
+
+An ndarray. The name of the variable is in its header, see C<namekey> in
+L</B<new>>.
+
+=item char
+
+A string. If there is more than one row, a reference to an array of strings.
+
+=item 1x1 struct
+
+A reference to a hash with the fields.
+
+=item other struct arrays
+
+A reference to an array of hash references. The Matlab file does not distinguish
+a struct array with one element from a 1x1 struct, so that is a hash reference.
+
+=item cell array
+
+A reference to an array, also if there is only one element.
+
+=back
+
+C<1xn> and C<nx1> cell and struct arrays give a flat array. With more dimensions,
+or with C<< onedr => 0 >>, the arrays are nested: C<c{2,3}> in Matlab is
+C<< $c->[1][2] >>, like C<< $x->at(1,2) >> for an ndarray.
+
+Complex arrays, sparse arrays, objects and function handles are not supported.
+Inside a struct or cell array they are replaced by C<undef> with a warning, otherwise
+an exception is thrown.
 
 =head1 METHODS
 
@@ -398,32 +437,53 @@ sub close {
 
 =head3 Usage
 
- my $x = $mat->read_next;
- print "End of file\n" unless ref($x);
-
  my ($err,$x) = $mat->read_next;
  print "End of file\n" if $err;
 
-Read one pdl from file associated with object C<$mat>.
+ my ($err,$x,$name) = $mat->read_next;
+
+Read the next variable from the file associated with object C<$mat>. See
+L</Matlab and Perl values> for what is returned. In scalar context, returns
+only the value, which is undefined at the end of the file.
 
 =cut
 
 sub read_next {
     my $self = shift;
-    my ($pdl,$matlab_name) = _convert_next_matvar_to_pdl($self->get_handle,
-        $self->get_onedr);
-    my $err = ref($pdl) ? 0 : 1;
-    $pdl->hdr->{$self->get_namekey} = $matlab_name if defined $matlab_name;
-    return ($err,$pdl);
+    my ($name,$value) = _read_next($self->get_handle, $self->get_onedr);
+    my $err = defined $name ? 0 : 1;
+    $value->hdr->{$self->get_namekey} = $name if UNIVERSAL::isa($value, 'PDL');
+    wantarray ? ($err,$value,$name) : $value;
+}
+
+=head2 B<read>
+
+=head3 Usage
+
+ my $x = $mat->read('x');               # variable x
+ my $vc = $mat->read('sa','head','vc'); # sa.head.vc
+
+Read one variable, or one field of a struct, by name. Only the data
+asked for are loaded, which matters if the struct also contains large arrays.
+Every struct on the way must be 1x1. Throws an exception if there is no such
+variable or field. Does not affect what L</B<read_next>> reads next.
+
+=cut
+
+sub read {
+    my ($self,@path) = @_;
+    my $value = _read_path($self->get_handle, $self->get_onedr, @path);
+    $value->hdr->{$self->get_namekey} = $path[-1] if UNIVERSAL::isa($value, 'PDL');
+    $value;
 }
 
 =head2 B<read_all>
 
 =head3 Usage
 
- my @pdls = $mat->read_all;
+ my @values = $mat->read_all;
 
-Read all remaining pdls from file associated with object C<$mat>.
+Read all remaining variables from file associated with object C<$mat>.
 
 =cut
 
@@ -431,9 +491,9 @@ sub read_all {
     my $self = shift;
     my @res;
     while(1) {
-        my ($err,$pdl) = read_next($self);
+        my ($err,$value) = $self->read_next;
         last if $err;
-        push @res, $pdl;
+        push @res, $value;
     }
     @res;
 }
@@ -765,6 +825,7 @@ pp_addhdr( qq{
 //#include "mat_var_print.c"
 #include "extra_matio.c"
 #include "convert_matvar_pdl.c"
+#include "matvar_to_sv.c"
 });
 
 pp_add_exported qw( matlab_read matlab_write matlab_print_info );
@@ -949,26 +1010,44 @@ CODE:
 extra_matio_print_all_var_info(matfp,printdata);
 
 void
-_convert_next_matvar_to_pdl(matfp,onedr)
+_read_next(matfp,onedr)
 mat_t * matfp
 int onedr
 PPCODE:
-pdl * retpdl;
-matvar_t * matvar;
-char *err = convert_next_matvar_to_pdl(matfp, &matvar, onedr, &retpdl);
-if (err) {
-  Mat_VarFree(matvar);
-  barf("%s", err);
-}
-SV * s = sv_newmortal();
-SV * p = sv_newmortal();
-if (retpdl != NULL) PDL->SetSV_PDL(p,retpdl);
+/* returns name and value, or nothing at the end of the file */
+matvar_t * matvar = Mat_VarReadNext(matfp);
 if (matvar != NULL) {
-  sv_setpv(s, matvar->name);
+  SV * value;
+  SV * name = sv_2mortal(newSVpv(matvar->name ? matvar->name : "", 0));
+  char *err = matvar_to_sv(aTHX_ matvar, onedr, &value);
   Mat_VarFree(matvar);
+  if (err) barf("%s", err);
+  EXTEND(SP, 2);
+  PUSHs(name);
+  PUSHs(sv_2mortal(value));
 }
-XPUSHs(p);
-XPUSHs(s);
+
+SV *
+_read_path(matfp,onedr,...)
+mat_t * matfp
+int onedr
+CODE:
+int i, bad, npath = items - 2;
+char **path, *err;
+matvar_t *top, *matvar;
+if (npath < 1) barf("PDL::IO::Matlab::read: no variable name given");
+Newx(path, npath, char *);
+SAVEFREEPV(path);
+for (i = 0; i < npath; i++) path[i] = SvPV_nolen(ST(i + 2));
+err = read_matvar_path(matfp, path, npath, &top, &matvar, &bad);
+if (!err) {
+  bad = npath - 1;
+  err = matvar_to_sv(aTHX_ matvar, onedr, &RETVAL);
+}
+Mat_VarFree(top);
+if (err) barf("PDL::IO::Matlab::read: \'%s\': %s", path[bad], err);
+OUTPUT:
+RETVAL
 
 int
 _write_pdl_to_matlab_file (mat, ndarray, varname, oned, compress)
