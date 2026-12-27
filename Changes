@@ -1,3 +1,4 @@
+0.009 2026-12-27
 - Enable MAT73 writing again, fix integer types (#5) - thanks @goosh-gh
 - fix linking with bundled matio (#6) - thanks @goosh-gh
 - add =for ref to non-OO functions
