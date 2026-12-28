@@ -1002,16 +1002,22 @@ PPCODE:
 /* returns name and value, or nothing at the end of the file */
 matvar_t * matvar;
 char *err = read_next_matvar(matfp, &matvar);
-if (matvar != NULL) {
-  SV * value;
-  SV * name = sv_2mortal(newSVpv(matvar->name ? matvar->name : "", 0));
-  if (!err) err = matvar_to_sv(aTHX_ matvar, onedr, &value);
-  Mat_VarFree(matvar);
-  if (err) barf("PDL::IO::Matlab::read_next: \'%s\': %s", SvPV_nolen(name), err);
-  EXTEND(SP, 2);
-  PUSHs(name);
-  PUSHs(sv_2mortal(value));
+if (matvar == NULL) {
+  if (err) barf("PDL::IO::Matlab::read_next: %s", err);
+  XSRETURN_EMPTY;
 }
+SV * name = sv_2mortal(newSVpv(matvar->name ? matvar->name : "", 0));
+if (err) {
+  Mat_VarFree(matvar);
+  barf("PDL::IO::Matlab::read_next: \'%s\': %s", SvPV_nolen(name), err);
+}
+SV * value;
+err = matvar_to_sv(aTHX_ matvar, onedr, &value);
+Mat_VarFree(matvar);
+if (err) barf("PDL::IO::Matlab::read_next: \'%s\': %s", SvPV_nolen(name), err);
+EXTEND(SP, 2);
+PUSHs(name);
+PUSHs(sv_2mortal(value));
 
 SV *
 _read_path(matfp,onedr,...)
