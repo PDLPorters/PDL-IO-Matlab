@@ -1,6 +1,7 @@
 use strict; use warnings;
 use Test::More;
 use Test::PDL;
+use File::Temp;
 use PDL;
 use PDL::IO::Matlab qw(matlab_read matlab_write);
 
@@ -68,7 +69,8 @@ SKIP: { # a file that was cut off
   my @v = PDL::IO::Matlab::get_library_version;
   skip "libmatio @{[join '.', @v]} does not report this", 4
     if $v[0] == 1 && ($v[1] < 5 || $v[1] == 5 && $v[2] < 30);
-  my $file = 'tst.mat';
+  my $dir = File::Temp->newdir; # tests can run in parallel
+  my $file = "$dir/cut.mat";
   matlab_write($file, sequence(10), sequence(1000));
   truncate $file, (-s $file) - 4000 or die "truncate $file: $!";
   my $mat = PDL::IO::Matlab->new($file, '<');
@@ -79,7 +81,6 @@ SKIP: { # a file that was cut off
   $mat->close;
   eval { matlab_read($file) };
   like $@, qr/'variable1': error reading/, 'cut off file: matlab_read throws';
-  unlink $file;
 }
 
 done_testing;
