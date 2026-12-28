@@ -1,4 +1,4 @@
-#include <pdl.h>
+#include "matlab_pdl.h"
 
 /* Functions here return NULL for success, else an error message, so that only
    XS code calls barf. */
@@ -114,7 +114,7 @@ static pdl* my_pdl_wrap(void *data, int datatype, PDL_Indx dims[],
   return npdl;
 }
 
-static char *matvar_to_pdl (matvar_t * matvar, int onedr, pdl **ndarray) {
+char *matvar_to_pdl(matvar_t *matvar, int onedr, pdl **ndarray) {
   int ndims = matvar->rank;
   int i, pdl_data_type;
   PDL_Indx * dims;
@@ -143,13 +143,128 @@ static char *matvar_to_pdl (matvar_t * matvar, int onedr, pdl **ndarray) {
   return NULL;
 }
 
-/* at the end of the file, sets *matvar and *ndarray to NULL */
-char *convert_next_matvar_to_pdl (mat_t * matfp,  matvar_t ** matvar, int onedr, pdl **ndarray) {
-  *ndarray = NULL;
-  *matvar = Mat_VarReadNext(matfp);
-  if (*matvar == NULL )
-    return NULL;
-  return matvar_to_pdl(*matvar,onedr,ndarray); // calling code must call Mat_VarFree(matvar), also after an error
+size_t matvar_nelem(const matvar_t *matvar) {
+  size_t n = 1;
+  int i;
+  for (i = 0; i < matvar->rank; i++) n *= matvar->dims[i];
+  return n;
+}
+
+/* [] that was never assigned, such as the elements of cell(2,3) */
+int matvar_is_empty(const matvar_t *matvar) {
+  if (!matvar || matvar->class_type == MAT_C_EMPTY) return 1;
+#if MATIO_MAJOR_VERSION > 1 || (MATIO_MAJOR_VERSION == 1 && MATIO_MINOR_VERSION >= 6)
+  if (matvar->class_type == MAT_C_OPAQUE) { /* matio 1.6.0 takes these in MAT73 for objects */
+    const char *name = Mat_VarGetClassName(matvar);
+    return name && strcmp(name, "canonical empty") == 0;
+  }
+#endif
+  return 0;
+}
+
+/* At the end of the file, sets *matvar to NULL. Reads the data separately because
+   Mat_VarReadNext does not report errors in that.
+   Calling code must call Mat_VarFree(*matvar), also after an error. */
+char *read_next_matvar(mat_t *matfp, matvar_t **matvar) {
+  *matvar = Mat_VarReadNextInfo(matfp);
+  if (!*matvar) return NULL;
+  return Mat_VarReadDataAll(matfp, *matvar) ? "error reading the data" : NULL;
+}
+
+/* path is the name of a variable, then names of fields to descend into. Reads
+   the data of only the last of them, into *matvar. After an error, *bad is the
+   index in path of the name that the message is about.
+   Calling code must call Mat_VarFree(*top), also after an error. */
+char *read_matvar_path(mat_t *matfp, char **path, int npath, matvar_t **top,
+                       matvar_t **matvar, int *bad) {
+  *bad = 0;
+  *matvar = *top = Mat_VarReadInfo(matfp, path[0]);
+  if (!*top) return "no such variable";
+  int i;
+  for (i = 1; i < npath; i++) {
+    *bad = i - 1;
+    if ((*matvar)->class_type != MAT_C_STRUCT) return "not a struct";
+    if (matvar_nelem(*matvar) != 1) return "not a 1x1 struct";
+    *bad = i;
+    *matvar = Mat_VarGetStructFieldByName(*matvar, path[i], 0);
+    if (!*matvar) return "no such field";
+  }
+  return Mat_VarReadDataAll(matfp, *matvar) ? "error reading the data" : NULL;
+}
+
+/* Returns the number of bytes used, 0 if in does not start with valid UTF-8 */
+static size_t utf8_to_codepoint(const uint8_t *in, size_t len, uint32_t *cp) {
+  static const uint32_t min[] = {0, 0, 0x80, 0x800, 0x10000};
+  size_t n = in[0] < 0x80 ? 1 : (in[0] & 0xE0) == 0xC0 ? 2 :
+    (in[0] & 0xF0) == 0xE0 ? 3 : (in[0] & 0xF8) == 0xF0 ? 4 : 0;
+  if (n == 0 || n > len) return 0;
+  *cp = n == 1 ? in[0] : in[0] & (0x7F >> n);
+  size_t i;
+  for (i = 1; i < n; i++) {
+    if ((in[i] & 0xC0) != 0x80) return 0;
+    *cp = *cp << 6 | (in[i] & 0x3F);
+  }
+  return *cp < min[n] || *cp > 0x10FFFF ? 0 : n;
+}
+
+/* Matlab characters are UTF-16 code units, except that matio leaves UTF-8 data
+   in version 5 files as bytes. Calling code must free(*chars). */
+char *matvar_to_chars(const matvar_t *matvar, uint32_t **chars, size_t *nchars) {
+  size_t nelem = matvar_nelem(matvar);
+  int is_utf8 = matvar->data_type == MAT_T_UTF8;
+  *nchars = 0;
+  *chars = malloc(sizeof(uint32_t) * ((is_utf8 ? matvar->nbytes : nelem) + 1));
+  if (!*chars) return "matvar_to_chars: Out of memory.";
+  if (is_utf8) {
+    const uint8_t *in = matvar->data, *end = in + matvar->nbytes;
+    while (in < end && *nchars < nelem) {
+      size_t used = utf8_to_codepoint(in, end - in, *chars + *nchars);
+      if (!used) { (*chars)[*nchars] = *in; used = 1; } /* take it as Latin-1 */
+      in += used;
+      (*nchars)++;
+    }
+  }
+  else {
+    size_t i;
+    for (i = 0; i < nelem; i++)
+      (*chars)[i] = matvar->data_size == 1 ? ((uint8_t  *)matvar->data)[i] :
+                    matvar->data_size == 2 ? ((uint16_t *)matvar->data)[i] :
+                                             ((uint32_t *)matvar->data)[i];
+    *nchars = nelem;
+  }
+  return NULL;
+}
+
+/* Writes chars[first], chars[first+step], ... to out, which must have room for
+   4 bytes for each. Returns the number of bytes written. */
+size_t chars_to_utf8(const uint32_t *chars, size_t nchars, size_t first,
+                            size_t step, char *out) {
+  char *start = out;
+  size_t i;
+  for (i = first; i < nchars; i += step) {
+    uint32_t c = chars[i];
+    if (c >= 0xD800 && c < 0xDC00 && i + step < nchars &&
+        chars[i+step] >= 0xDC00 && chars[i+step] < 0xE000) {
+      i += step;
+      c = 0x10000 + ((c - 0xD800) << 10) + (chars[i] - 0xDC00);
+    }
+    else if ((c >= 0xD800 && c < 0xE000) || c > 0x10FFFF)
+      c = 0xFFFD; /* half a surrogate pair */
+    if (c < 0x80) *out++ = c;
+    else {
+      if (c < 0x800) *out++ = 0xC0 | c >> 6;
+      else {
+        if (c < 0x10000) *out++ = 0xE0 | c >> 12;
+        else {
+          *out++ = 0xF0 | c >> 18;
+          *out++ = 0x80 | (c >> 12 & 0x3F);
+        }
+        *out++ = 0x80 | (c >> 6 & 0x3F);
+      }
+      *out++ = 0x80 | (c & 0x3F);
+    }
+  }
+  return out - start;
 }
 
 /*******************************************************
