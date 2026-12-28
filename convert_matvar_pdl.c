@@ -1,4 +1,4 @@
-#include <pdl.h>
+#include "matlab_pdl.h"
 
 /* Functions here return NULL for success, else an error message, so that only
    XS code calls barf. */
@@ -114,7 +114,7 @@ static pdl* my_pdl_wrap(void *data, int datatype, PDL_Indx dims[],
   return npdl;
 }
 
-static char *matvar_to_pdl (matvar_t * matvar, int onedr, pdl **ndarray) {
+char *matvar_to_pdl(matvar_t *matvar, int onedr, pdl **ndarray) {
   int ndims = matvar->rank;
   int i, pdl_data_type;
   PDL_Indx * dims;
@@ -143,7 +143,7 @@ static char *matvar_to_pdl (matvar_t * matvar, int onedr, pdl **ndarray) {
   return NULL;
 }
 
-static size_t matvar_nelem(const matvar_t *matvar) {
+size_t matvar_nelem(const matvar_t *matvar) {
   size_t n = 1;
   int i;
   for (i = 0; i < matvar->rank; i++) n *= matvar->dims[i];
@@ -151,7 +151,7 @@ static size_t matvar_nelem(const matvar_t *matvar) {
 }
 
 /* [] that was never assigned, such as the elements of cell(2,3) */
-static int matvar_is_empty(const matvar_t *matvar) {
+int matvar_is_empty(const matvar_t *matvar) {
   if (!matvar || matvar->class_type == MAT_C_EMPTY) return 1;
 #if MATIO_MAJOR_VERSION > 1 || (MATIO_MAJOR_VERSION == 1 && MATIO_MINOR_VERSION >= 6)
   if (matvar->class_type == MAT_C_OPAQUE) { /* matio 1.6.0 takes these in MAT73 for objects */
@@ -162,16 +162,25 @@ static int matvar_is_empty(const matvar_t *matvar) {
   return 0;
 }
 
+/* At the end of the file, sets *matvar to NULL. Reads the data separately because
+   Mat_VarReadNext does not report errors in that.
+   Calling code must call Mat_VarFree(*matvar), also after an error. */
+char *read_next_matvar(mat_t *matfp, matvar_t **matvar) {
+  *matvar = Mat_VarReadNextInfo(matfp);
+  if (!*matvar) return NULL;
+  return Mat_VarReadDataAll(matfp, *matvar) ? "error reading the data" : NULL;
+}
+
 /* path is the name of a variable, then names of fields to descend into. Reads
    the data of only the last of them, into *matvar. After an error, *bad is the
    index in path of the name that the message is about.
    Calling code must call Mat_VarFree(*top), also after an error. */
 char *read_matvar_path(mat_t *matfp, char **path, int npath, matvar_t **top,
                        matvar_t **matvar, int *bad) {
-  int i;
   *bad = 0;
   *matvar = *top = Mat_VarReadInfo(matfp, path[0]);
   if (!*top) return "no such variable";
+  int i;
   for (i = 1; i < npath; i++) {
     *bad = i - 1;
     if ((*matvar)->class_type != MAT_C_STRUCT) return "not a struct";
@@ -186,10 +195,11 @@ char *read_matvar_path(mat_t *matfp, char **path, int npath, matvar_t **top,
 /* Returns the number of bytes used, 0 if in does not start with valid UTF-8 */
 static size_t utf8_to_codepoint(const uint8_t *in, size_t len, uint32_t *cp) {
   static const uint32_t min[] = {0, 0, 0x80, 0x800, 0x10000};
-  size_t i, n = in[0] < 0x80 ? 1 : (in[0] & 0xE0) == 0xC0 ? 2 :
+  size_t n = in[0] < 0x80 ? 1 : (in[0] & 0xE0) == 0xC0 ? 2 :
     (in[0] & 0xF0) == 0xE0 ? 3 : (in[0] & 0xF8) == 0xF0 ? 4 : 0;
   if (n == 0 || n > len) return 0;
   *cp = n == 1 ? in[0] : in[0] & (0x7F >> n);
+  size_t i;
   for (i = 1; i < n; i++) {
     if ((in[i] & 0xC0) != 0x80) return 0;
     *cp = *cp << 6 | (in[i] & 0x3F);
@@ -199,8 +209,8 @@ static size_t utf8_to_codepoint(const uint8_t *in, size_t len, uint32_t *cp) {
 
 /* Matlab characters are UTF-16 code units, except that matio leaves UTF-8 data
    in version 5 files as bytes. Calling code must free(*chars). */
-static char *matvar_to_chars(const matvar_t *matvar, uint32_t **chars, size_t *nchars) {
-  size_t i, nelem = matvar_nelem(matvar);
+char *matvar_to_chars(const matvar_t *matvar, uint32_t **chars, size_t *nchars) {
+  size_t nelem = matvar_nelem(matvar);
   int is_utf8 = matvar->data_type == MAT_T_UTF8;
   *nchars = 0;
   *chars = malloc(sizeof(uint32_t) * ((is_utf8 ? matvar->nbytes : nelem) + 1));
@@ -215,6 +225,7 @@ static char *matvar_to_chars(const matvar_t *matvar, uint32_t **chars, size_t *n
     }
   }
   else {
+    size_t i;
     for (i = 0; i < nelem; i++)
       (*chars)[i] = matvar->data_size == 1 ? ((uint8_t  *)matvar->data)[i] :
                     matvar->data_size == 2 ? ((uint16_t *)matvar->data)[i] :
@@ -226,7 +237,7 @@ static char *matvar_to_chars(const matvar_t *matvar, uint32_t **chars, size_t *n
 
 /* Writes chars[first], chars[first+step], ... to out, which must have room for
    4 bytes for each. Returns the number of bytes written. */
-static size_t chars_to_utf8(const uint32_t *chars, size_t nchars, size_t first,
+size_t chars_to_utf8(const uint32_t *chars, size_t nchars, size_t first,
                             size_t step, char *out) {
   char *start = out;
   size_t i;

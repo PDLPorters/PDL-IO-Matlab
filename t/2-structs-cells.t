@@ -2,12 +2,11 @@ use strict; use warnings;
 use Test::More;
 use Test::PDL;
 use PDL;
-use PDL::IO::Matlab qw(matlab_read);
+use PDL::IO::Matlab qw(matlab_read matlab_write);
 
 # Files written by Matlab, distributed with matio. The expected values are from
 # matio_test_cases.m in the same directory.
-my $dir = 'matio-1.5.30/test/datasets';
-plan skip_all => "no $dir" unless -d $dir;
+my ($dir) = glob 'matio-*/test/datasets' or die "no matio test datasets found";
 
 for my $f ('compressed_le', PDL::IO::Matlab::_have_hdf5() ? 'compressed_hdf_le' : ()) {
   my $file = "$dir/matio_test_cases_$f.mat";
@@ -55,14 +54,32 @@ for my $f ('compressed_le', PDL::IO::Matlab::_have_hdf5() ? 'compressed_hdf_le' 
     eval { $mat->read(@$path) };
     like $@, $re, "$f: $label";
   }
-  my ($err, $x, $name) = $mat->read_next;
+  my ($eof, $x, $name) = $mat->read_next;
   is $name, 'var1', "$f: read does not affect read_next";
-  is $err, 0, "$f: read_next, no error";
+  is $eof, 0, "$f: read_next, not the end of the file";
   $mat->close;
 
   $mat = PDL::IO::Matlab->new($file, '<', {onedr=>0});
   is_deeply [map scalar(@$_), @{$mat->read('var92')}], [1,1,1,1], "$f: onedr=>0 keeps 4x1 cell nested";
   $mat->close;
+}
+
+SKIP: { # a file that was cut off
+  my @v = PDL::IO::Matlab::get_library_version;
+  skip "libmatio @{[join '.', @v]} does not report this", 4
+    if $v[0] == 1 && ($v[1] < 5 || $v[1] == 5 && $v[2] < 30);
+  my $file = 'tst.mat';
+  matlab_write($file, sequence(10), sequence(1000));
+  truncate $file, (-s $file) - 4000 or die "truncate $file: $!";
+  my $mat = PDL::IO::Matlab->new($file, '<');
+  is_pdl +($mat->read_next)[1], sequence(10), 'cut off file: complete variable';
+  eval { $mat->read_next };
+  like $@, qr/'variable1': error reading/, 'cut off file: incomplete variable throws';
+  is +($mat->read_next)[0], 1, 'cut off file: then the end';
+  $mat->close;
+  eval { matlab_read($file) };
+  like $@, qr/'variable1': error reading/, 'cut off file: matlab_read throws';
+  unlink $file;
 }
 
 done_testing;

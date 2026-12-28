@@ -84,7 +84,8 @@ eval { matlab_write('tst.mat', indx(1,2)) };
 like $@, qr/indx.*convert/, 'indx throws';
 
 { # a file with all sorts of variables
-  my $mat = PDL::IO::Matlab->new('matio-1.5.30/test/datasets/matio_test_cases_compressed_le.mat', '<');
+  my ($dir) = glob 'matio-*/test/datasets' or die "no matio test datasets found";
+  my $mat = PDL::IO::Matlab->new("$dir/matio_test_cases_compressed_le.mat", '<');
   my %errors;
   local $SIG{__WARN__} = sub {}; # unsupported values inside structs and cells
   while (1) {

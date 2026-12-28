@@ -556,6 +556,7 @@ matio-1.5.30/visual_studio/stdint_msvc.h
 matio-1.5.30/visual_studio/test_mat/test_mat.vcxproj
 matio-1.5.30/visual_studio/test_mat/test_mat.vcxproj.filters
 matlab.pd
+matlab_pdl.h
 matlab_test.pl
 matvar_to_sv.c
 memory_leak.pl

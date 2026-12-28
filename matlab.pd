@@ -437,23 +437,24 @@ sub close {
 
 =head3 Usage
 
- my ($err,$x) = $mat->read_next;
- print "End of file\n" if $err;
+ my ($eof,$x) = $mat->read_next;
+ print "End of file\n" if $eof;
 
- my ($err,$x,$name) = $mat->read_next;
+ my ($eof,$x,$name) = $mat->read_next;
 
 Read the next variable from the file associated with object C<$mat>. See
 L</Matlab and Perl values> for what is returned. In scalar context, returns
-only the value, which is undefined at the end of the file.
+only the value, which is undefined at the end of the file. Throws an exception
+if the variable is of an unsupported type, or if libmatio reports an error reading it.
 
 =cut
 
 sub read_next {
     my $self = shift;
     my ($name,$value) = _read_next($self->get_handle, $self->get_onedr);
-    my $err = defined $name ? 0 : 1;
+    my $eof = defined $name ? 0 : 1;
     $value->hdr->{$self->get_namekey} = $name if UNIVERSAL::isa($value, 'PDL');
-    wantarray ? ($err,$value,$name) : $value;
+    wantarray ? ($eof,$value,$name) : $value;
 }
 
 =head2 B<read>
@@ -491,8 +492,8 @@ sub read_all {
     my $self = shift;
     my @res;
     while(1) {
-        my ($err,$value) = $self->read_next;
-        last if $err;
+        my ($eof,$value) = $self->read_next; # throws an exception for errors
+        last if $eof;
         push @res, $value;
     }
     @res;
@@ -810,23 +811,7 @@ of this module.
 EO_MIDDLE_two
 
 
-pp_addhdr( qq{
-#include <stdio.h>
-#include <stdlib.h>
-#ifdef DISTRO_MATIO
-#include "$Matio_src/matio.h"
-#else
-#include <matio.h>
-#endif
-//#include "$Matio_src/matio_private.h"
-//#include "$Matio_src/mat5.h"
-//#include "$Matio_src/mat4.h"
-//#include "$Matio_src/mat73.h"
-//#include "mat_var_print.c"
-#include "extra_matio.c"
-#include "convert_matvar_pdl.c"
-#include "matvar_to_sv.c"
-});
+pp_addhdr('#include "matlab_pdl.h"'."\n");
 
 pp_add_exported qw( matlab_read matlab_write matlab_print_info );
 
@@ -1015,13 +1000,14 @@ mat_t * matfp
 int onedr
 PPCODE:
 /* returns name and value, or nothing at the end of the file */
-matvar_t * matvar = Mat_VarReadNext(matfp);
+matvar_t * matvar;
+char *err = read_next_matvar(matfp, &matvar);
 if (matvar != NULL) {
   SV * value;
   SV * name = sv_2mortal(newSVpv(matvar->name ? matvar->name : "", 0));
-  char *err = matvar_to_sv(aTHX_ matvar, onedr, &value);
+  if (!err) err = matvar_to_sv(aTHX_ matvar, onedr, &value);
   Mat_VarFree(matvar);
-  if (err) barf("%s", err);
+  if (err) barf("PDL::IO::Matlab::read_next: \'%s\': %s", SvPV_nolen(name), err);
   EXTEND(SP, 2);
   PUSHs(name);
   PUSHs(sv_2mortal(value));
