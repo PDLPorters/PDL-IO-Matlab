@@ -51,7 +51,18 @@ static char *matvar_class_no_pdl_type[] = {
 
 
 /* PDL_INVALID: no corresponding PDL type */
-static int matvar_class_to_pdl_type(enum matio_classes class_type) {
+static int matvar_class_to_pdl_type(enum matio_classes class_type, int is_complex) {
+  if (is_complex)
+    switch (class_type) {
+      case MAT_C_SINGLE: return PDL_CF;
+      case MAT_C_DOUBLE:
+      case MAT_C_INT8:  case MAT_C_UINT8:
+      case MAT_C_INT16: case MAT_C_UINT16:
+      case MAT_C_INT32: case MAT_C_UINT32:
+      case MAT_C_INT64: case MAT_C_UINT64: /* PDL has no complex integers */
+                         return PDL_CD;
+      default:           return PDL_INVALID;
+    }
   switch (class_type) {
     case MAT_C_DOUBLE: return PDL_D;
     case MAT_C_SINGLE: return PDL_F;
@@ -82,6 +93,8 @@ static char *pdl_type_to_matvar(int datatype, enum matio_classes *class_type,
     PDL_MATVAR_TYPE(PDL_ULL, UINT64)
     PDL_MATVAR_TYPE(PDL_F,   SINGLE)
     PDL_MATVAR_TYPE(PDL_D,   DOUBLE)
+    PDL_MATVAR_TYPE(PDL_CF,  SINGLE)
+    PDL_MATVAR_TYPE(PDL_CD,  DOUBLE)
     case PDL_IND:
       return "pdl_to_matvar: The size of indx depends on the platform, convert to a type of known size such as longlong.";
     default:
@@ -114,15 +127,56 @@ static pdl* my_pdl_wrap(void *data, int datatype, PDL_Indx dims[],
   return npdl;
 }
 
+/* matio has separate arrays for the real and imaginary parts, in PDL they
+   alternate. Calling code must free(*data). */
+static char *complex_matvar_to_data(const matvar_t *matvar, void **data) {
+  const mat_complex_split_t *split = matvar->data;
+  size_t i, n = matvar_nelem(matvar);
+  size_t size = matvar->class_type == MAT_C_SINGLE ? sizeof(PDL_Float) : sizeof(PDL_Double);
+  if (n > 0 && (!split || !split->Re || !split->Im))
+    return "matvar_to_pdl: Complex variable without data.";
+  *data = malloc(n > 0 ? 2 * n * size : 1);
+  if (!*data) return "matvar_to_pdl: Out of memory.";
+#define INTERLEAVE(name, intype, outtype) \
+    case MAT_C_##name: { \
+      const intype *re = split->Re, *im = split->Im; \
+      outtype *out = *data; \
+      for (i = 0; i < n; i++) { \
+        out[2*i]   = re[i]; \
+        out[2*i+1] = im[i]; \
+      } \
+      break; \
+    }
+  if (n > 0)
+    switch (matvar->class_type) {
+      INTERLEAVE(SINGLE, PDL_Float,     PDL_Float)
+      INTERLEAVE(DOUBLE, PDL_Double,    PDL_Double)
+      INTERLEAVE(INT8,   PDL_SByte,     PDL_Double)
+      INTERLEAVE(UINT8,  PDL_Byte,      PDL_Double)
+      INTERLEAVE(INT16,  PDL_Short,     PDL_Double)
+      INTERLEAVE(UINT16, PDL_Ushort,    PDL_Double)
+      INTERLEAVE(INT32,  PDL_Long,      PDL_Double)
+      INTERLEAVE(UINT32, PDL_ULong,     PDL_Double)
+      INTERLEAVE(INT64,  PDL_LongLong,  PDL_Double)
+      INTERLEAVE(UINT64, PDL_ULongLong, PDL_Double)
+      default: break; /* matvar_class_to_pdl_type has excluded the others */
+    }
+#undef INTERLEAVE
+  return NULL;
+}
+
 char *matvar_to_pdl(matvar_t *matvar, int onedr, pdl **ndarray) {
   int ndims = matvar->rank;
   int i, pdl_data_type;
   PDL_Indx * dims;
-  if ( matvar->isComplex )
-    return "matvar_to_pdl: Complex matlab variables not supported.";
-  pdl_data_type = matvar_class_to_pdl_type(matvar->class_type);
+  void *data = matvar->data;
+  pdl_data_type = matvar_class_to_pdl_type(matvar->class_type, matvar->isComplex);
   if ( pdl_data_type < 0 || pdl_data_type >= PDL_NTYPES )
     return matvar_class_no_pdl_type[matvar->class_type];
+  if (matvar->isComplex) {
+    char *err = complex_matvar_to_data(matvar, &data);
+    if (err) return err;
+  }
   dims = (PDL_Indx *)malloc(sizeof(PDL_Indx) * ndims);
   if (ndims == 2 && onedr != 0 ) {
     if (matvar->dims[0] == 1) {
@@ -136,9 +190,10 @@ char *matvar_to_pdl(matvar_t *matvar, int onedr, pdl **ndarray) {
     else  for(i=0;i<ndims;i++) dims[i] = matvar->dims[i];
   }
   else for(i=0;i<ndims;i++) dims[i] = matvar->dims[i];
-  *ndarray = my_pdl_wrap(matvar->data, pdl_data_type, dims, ndims,
+  *ndarray = my_pdl_wrap(data, pdl_data_type, dims, ndims,
                          delete_matvar_to_pdl_data, 0);
-  matvar->mem_conserve = 1; // prevent matio freeing memory for data
+  if (!matvar->isComplex)
+    matvar->mem_conserve = 1; // prevent matio freeing memory for data
   free(dims);
   return NULL;
 }
@@ -271,7 +326,31 @@ size_t chars_to_utf8(const uint32_t *chars, size_t nchars, size_t first,
  *  pdl to matvar
  *******************************************************/
 
-char *pdl_to_matvar (pdl * ndarray, char *varname, int onedw, matvar_t **matvar) {
+/* The opposite of complex_matvar_to_data. Calling code must free(split->Re),
+   which holds both parts. */
+static char *complex_pdl_to_split(const pdl *ndarray, mat_complex_split_t *split) {
+  size_t i, n = ndarray->nvals;
+  size_t size = ndarray->datatype == PDL_CF ? sizeof(PDL_Float) : sizeof(PDL_Double);
+  split->Re = malloc(n > 0 ? 2 * n * size : 1);
+  if (!split->Re) return "pdl_to_matvar: Out of memory.";
+  split->Im = (char *)split->Re + n * size;
+#define SPLIT(type) { \
+    const type *in = ndarray->data; \
+    type *re = split->Re, *im = split->Im; \
+    for (i = 0; i < n; i++) { \
+      re[i] = in[2*i]; \
+      im[i] = in[2*i+1]; \
+    } \
+  }
+  if (ndarray->datatype == PDL_CF) SPLIT(PDL_Float) else SPLIT(PDL_Double)
+#undef SPLIT
+  return NULL;
+}
+
+/* split is only used for complex data. Calling code must free(split->Re) after
+   it has finished with *matvar, also after an error. */
+static char *pdl_to_matvar (pdl * ndarray, char *varname, int onedw,
+                            mat_complex_split_t *split, matvar_t **matvar) {
   int ndims = ndarray->ndims;
   int i;
   enum matio_classes matvar_class_type;
@@ -299,8 +378,18 @@ char *pdl_to_matvar (pdl * ndarray, char *varname, int onedw, matvar_t **matvar)
       dims[1] = tmp;
      }
   }
+  void *data = ndarray->data;
+  if (ndarray->datatype == PDL_CF || ndarray->datatype == PDL_CD) {
+    err = complex_pdl_to_split(ndarray, split);
+    if (err) {
+      free(dims);
+      return err;
+    }
+    data = split;
+    opt |= MAT_F_COMPLEX;
+  }
   *matvar = Mat_VarCreate(varname,matvar_class_type, matvar_data_type,
-                          ndims, dims, ndarray->data, opt);
+                          ndims, dims, data, opt);
   free(dims);
   return NULL;
 }
@@ -309,10 +398,15 @@ char *pdl_to_matvar (pdl * ndarray, char *varname, int onedw, matvar_t **matvar)
 char *write_pdl_to_matlab_file (mat_t *mat, pdl *ndarray, char *varname, int onedw,
                                 int compress, int *retval) {
   matvar_t * matvar;
-  char *err = pdl_to_matvar(ndarray,varname,onedw,&matvar);
-  if (err) return err;
+  mat_complex_split_t split = {NULL, NULL};
+  char *err = pdl_to_matvar(ndarray,varname,onedw,&split,&matvar);
+  if (err) {
+    free(split.Re);
+    return err;
+  }
   if ( compress == 1 ) *retval =  Mat_VarWrite(mat, matvar, MAT_COMPRESSION_ZLIB);
   else *retval =  Mat_VarWrite(mat, matvar, MAT_COMPRESSION_NONE);
   Mat_VarFree(matvar);
+  free(split.Re);
   return NULL;
 }

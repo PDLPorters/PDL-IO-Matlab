@@ -91,8 +91,20 @@ for my $format ('MAT5', PDL::IO::Matlab::_have_hdf5() ? 'MAT73' : ()) {
     matlab_write('tst.mat', $format, $in);
     is_pdl scalar(matlab_read('tst.mat')), $in, "$format $type round trip";
   }
+  for my $type (cfloat, cdouble) {
+    my $in = (sequence(2,3,4) - 0.5 + i() * (sequence(2,3,4) * 0.25 - 100))->convert($type);
+    for my $compress (0,1) {
+      matlab_write('tst.mat', $format, $in, {compress=>$compress});
+      is_pdl scalar(matlab_read('tst.mat')), $in, "$format $type round trip, compress=>$compress";
+    }
+    matlab_write('tst.mat', $format, ones($type, 2));
+    is_pdl scalar(matlab_read('tst.mat')), ones($type, 2), "$format $type imaginary part 0 is still complex";
+    next if $format eq 'MAT73'; # libmatio does not store that an empty array is complex
+    matlab_write('tst.mat', $format, zeroes($type, 0,3));
+    is_pdl scalar(matlab_read('tst.mat')), zeroes($type, 0,3), "$format $type empty";
+  }
 }
-eval { matlab_write('tst.mat', cdouble(1,2)) };
+eval { matlab_write('tst.mat', cldouble(1,2)) };
 like $@, qr/No matlab class/, 'unsupported type throws';
 eval { matlab_write('tst.mat', indx(1,2)) };
 like $@, qr/indx.*convert/, 'indx throws';
@@ -108,7 +120,6 @@ like $@, qr/indx.*convert/, 'indx throws';
     last if $err;
   }
   $mat->close;
-  ok $errors{'Complex matlab variables not supported'}, 'reading complex throws';
   ok $errors{"No pdl data type corresponding to matlab data class '$_'"}, "reading $_ throws"
     for 'Sparse Array';
 }

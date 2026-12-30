@@ -48,8 +48,8 @@ This module provides routines to read and write pdls to and from
 data files in Matlab formats. The module uses the matio C library.
 Both functional and OO interface are provided.
 
-Real, multi-dimensional arrays corresponding to PDL data types can be read and
-written. Structs, cell arrays and character arrays can be read, see
+Real and complex, multi-dimensional arrays corresponding to PDL data types can be
+read and written. Structs, cell arrays and character arrays can be read, see
 L</Matlab and Perl values>.
 Compression for both reading and writing is supported.
 
@@ -243,6 +243,9 @@ sub matlab_print_info {
 An ndarray. The name of the variable is in its header, see C<namekey> in
 L</B<new>>.
 
+Complex arrays give C<cfloat> for C<single>, otherwise C<cdouble>. This includes
+complex integers, which PDL does not have: 64-bit ones beyond 2**53 are rounded.
+
 =item char
 
 A string. If there is more than one row, a reference to an array of strings.
@@ -266,7 +269,7 @@ C<1xn> and C<nx1> cell and struct arrays give a flat array. With more dimensions
 or with C<< onedr => 0 >>, the arrays are nested: C<c{2,3}> in Matlab is
 C<< $c->[1][2] >>, like C<< $x->at(1,2) >> for an ndarray.
 
-Complex arrays, sparse arrays, objects and function handles are not supported.
+Sparse arrays, objects and function handles are not supported.
 Inside a struct or cell array they are replaced by C<undef> with a warning, otherwise
 an exception is thrown.
 
