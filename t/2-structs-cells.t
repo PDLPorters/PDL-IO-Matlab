@@ -15,6 +15,11 @@ for my $f ('compressed_le', PDL::IO::Matlab::_have_hdf5() ? 'compressed_hdf_le' 
   is_pdl $mat->read('var1'), sequence(20)->reshape(4,5)+1, "$f: read by name";
   is $mat->read('var1')->hdr->{NAME}, 'var1', "$f: name in header";
 
+  my $complex = sequence(cdouble,4,5) + 1 + i() * (sequence(4,5) + 21);
+  is_pdl $mat->read('var11'), $complex, "$f: complex double";
+  is_pdl $mat->read('var12'), $complex->convert(cfloat), "$f: complex single";
+  is_pdl $mat->read("var$_"), $complex, "$f: complex integers, var$_" for 13..20;
+
   my $text = $mat->read('var24');
   is $text->[0], join('', 'a'..'z'), "$f: char, first row";
   is scalar(@$text), 4, "$f: char, number of rows";
@@ -45,6 +50,7 @@ for my $f ('compressed_le', PDL::IO::Matlab::_have_hdf5() ? 'compressed_hdf_le' 
   }
   for (
     [['var21'], qr/'var21': .*Sparse/, 'unsupported variable'],
+    [['var22'], qr/'var22': .*Sparse/, 'unsupported complex variable'],
     [['nosuch'], qr/'nosuch': no such variable/, 'no such variable'],
     [['var50','nosuch'], qr/'var50': not a 1x1 struct/, 'path through a struct array'],
     [['var48','nosuch'], qr/'nosuch': no such field/, 'no such field'],
