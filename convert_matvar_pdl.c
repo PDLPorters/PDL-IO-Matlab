@@ -281,8 +281,12 @@ char *pdl_to_matvar (pdl * ndarray, char *varname, int onedw, matvar_t **matvar)
   int tmp;
   char *err = pdl_type_to_matvar(ndarray->datatype, &matvar_class_type, &matvar_data_type);
   if (err) return err;
-  dims = (size_t *)malloc(sizeof(size_t) * (ndims+1));
+  dims = (size_t *)malloc(sizeof(size_t) * (ndims+2));
   for(i=0;i<ndims;i++) dims[i] = ndarray->dims[i];
+  if (ndims == 0) { /* scalars are 1x1 in Matlab */
+    ndims = 2;
+    dims[0] = dims[1] = 1;
+  }
   if (ndims == 1 ) {
     if ( onedw == 1) {
       ndims = 2;
