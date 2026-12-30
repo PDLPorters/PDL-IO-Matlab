@@ -1049,6 +1049,7 @@ char * varname
 int oned
 int compress
 CODE:
+PDL->barf_if_error(PDL->make_physical(ndarray)); /* a slice may not have its data yet */
 char *err = write_pdl_to_matlab_file (mat, ndarray, varname, oned, compress, &RETVAL);
 if (err) barf("%s", err);
 OUTPUT:

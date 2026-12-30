@@ -64,6 +64,20 @@ END { unlink 'tst.mat' }
 is_pdl $x,zeroes(10), 'matlab_read matlab_write 1';
 is_pdl $y,ones(5), 'matlab_read matlab_write 2';
 
+for my $format ('MAT5', PDL::IO::Matlab::_have_hdf5() ? 'MAT73' : ()) {
+  my $x = sequence(3,4);
+  for (['slice', sub { $x->slice('1:2,-1:0:-2') }], ['transpose', sub { $x->transpose }],
+      ['index', sub { $x->flat->index(indx(7,2)) }]) {
+    my ($label, $sub) = @$_;
+    matlab_write('tst.mat', $format, $sub->());
+    is_pdl scalar(matlab_read('tst.mat')), $sub->()->copy, "$format write $label";
+  }
+  for my $onedw (0..2) {
+    matlab_write('tst.mat', $format, pdl(5), {onedw=>$onedw});
+    is_pdl scalar(matlab_read('tst.mat', {onedr=>0})), pdl([[5]]), "$format write 0-dim, onedw=>$onedw";
+  }
+}
+
 my @type_values = (
   [sbyte, -128, 127], [byte, 1, 200], [short, -32768, 32767], [ushort, 1, 65535],
   [long, -2147483648, 2147483647], [ulong, 1, 4294967295],
