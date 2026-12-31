@@ -5,6 +5,9 @@ use File::Temp;
 use PDL;
 use PDL::IO::Matlab qw(matlab_read matlab_write);
 
+# sparse arrays are the example for unsupported values, see t/3-sparse.t for the rest
+unshift @INC, sub { die "Can't locate $_[1] in \@INC\n" if $_[1] eq 'PDL/CCS/Nd.pm'; return };
+
 # Files written by Matlab, distributed with matio. The expected values are from
 # matio_test_cases.m in the same directory.
 my ($dir) = glob 'matio-*/test/datasets' or die "no matio test datasets found";
@@ -49,7 +52,7 @@ for my $f ('compressed_le', PDL::IO::Matlab::_have_hdf5() ? 'compressed_hdf_le' 
     like $warnings[0], qr/undef for field1: .*Sparse/, "$f: warning has name and reason";
   }
   for (
-    [['var21'], qr/'var21': .*Sparse/, 'unsupported variable'],
+    [['var21'], qr/'var21': .*Sparse.*needs PDL::CCS/, 'unsupported variable'],
     [['var22'], qr/'var22': .*Sparse/, 'unsupported complex variable'],
     [['nosuch'], qr/'nosuch': no such variable/, 'no such variable'],
     [['var50','nosuch'], qr/'var50': not a 1x1 struct/, 'path through a struct array'],

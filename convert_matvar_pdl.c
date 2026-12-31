@@ -198,6 +198,97 @@ char *matvar_to_pdl(matvar_t *matvar, int onedr, pdl **ndarray) {
   return NULL;
 }
 
+/* Matlab has three arrays for sparse matrices: the values, in column-major order,
+   their rows (ir), and for each column the index of its first value (jc). *which
+   is like the result of whichND: (2,n), the row and the column of each value.
+   *vals is byte for logical, float for single, else double: Matlab also
+   stores doubles as integers in the file if that is shorter. */
+char *matvar_sparse_to_pdls(const matvar_t *matvar, pdl **which, pdl **vals) {
+  const mat_sparse_t *sparse = matvar->data;
+  int is_complex = matvar->isComplex;
+  size_t i, j;
+  if (matvar->rank != 2 || !sparse)
+    return "matvar_sparse_to_pdls: Sparse variable without data.";
+  size_t rows = matvar->dims[0], cols = matvar->dims[1];
+  if (!sparse->jc || (size_t)sparse->njc != cols + 1 || sparse->jc[0] != 0)
+    return "matvar_sparse_to_pdls: Invalid column indices.";
+  for (j = 0; j < cols; j++)
+    if (sparse->jc[j] > sparse->jc[j+1])
+      return "matvar_sparse_to_pdls: Invalid column indices.";
+  size_t n = sparse->jc[cols]; /* the arrays can be longer, see nzmax in Matlab */
+  if (n > 0 && (!sparse->ir || (size_t)sparse->nir < n))
+    return "matvar_sparse_to_pdls: Invalid row indices.";
+  for (i = 0; i < n; i++)
+    if ((size_t)sparse->ir[i] >= rows)
+      return "matvar_sparse_to_pdls: Invalid row indices.";
+  if (n > 0 && (!sparse->data || (size_t)sparse->ndata < n))
+    return "matvar_sparse_to_pdls: Sparse variable without data.";
+  const void *re = sparse->data, *im = NULL;
+  if (n > 0 && is_complex) {
+    const mat_complex_split_t *split = sparse->data;
+    re = split->Re;
+    im = split->Im;
+    if (!re || !im) return "matvar_sparse_to_pdls: Sparse variable without data.";
+  }
+  int datatype = matvar->isLogical ? PDL_B :
+    matvar->data_type == MAT_T_SINGLE ? (is_complex ? PDL_CF : PDL_F) :
+    (is_complex ? PDL_CD : PDL_D);
+  size_t size = datatype == PDL_B ? sizeof(PDL_Byte) :
+    datatype == PDL_F || datatype == PDL_CF ? sizeof(PDL_Float) : sizeof(PDL_Double);
+  PDL_Indx *which_data = malloc(n > 0 ? 2 * n * sizeof(PDL_Indx) : 1);
+  void *vals_data = malloc(n > 0 ? (is_complex ? 2 : 1) * n * size : 1);
+  if (!which_data || !vals_data) {
+    free(which_data);
+    free(vals_data);
+    return "matvar_sparse_to_pdls: Out of memory.";
+  }
+  for (j = 0; j < cols; j++)
+    for (i = sparse->jc[j]; i < sparse->jc[j+1]; i++) {
+      which_data[2*i]   = sparse->ir[i];
+      which_data[2*i+1] = j;
+    }
+#define COPY(intype, outtype) { \
+    const intype *in_re = re, *in_im = im; \
+    outtype *out = vals_data; \
+    if (is_complex) \
+      for (i = 0; i < n; i++) { \
+        out[2*i]   = in_re[i]; \
+        out[2*i+1] = in_im[i]; \
+      } \
+    else \
+      for (i = 0; i < n; i++) out[i] = in_re[i]; \
+  }
+#define COPY_TYPE(name, intype) \
+    case MAT_T_##name: \
+      if (datatype == PDL_B) COPY(intype, PDL_Byte) else COPY(intype, PDL_Double) \
+      break;
+  if (n > 0)
+    switch (matvar->data_type) {
+      COPY_TYPE(DOUBLE, PDL_Double)
+      COPY_TYPE(INT8,   PDL_SByte)
+      COPY_TYPE(UINT8,  PDL_Byte)
+      COPY_TYPE(INT16,  PDL_Short)
+      COPY_TYPE(UINT16, PDL_Ushort)
+      COPY_TYPE(INT32,  PDL_Long)
+      COPY_TYPE(UINT32, PDL_ULong)
+      COPY_TYPE(INT64,  PDL_LongLong)
+      COPY_TYPE(UINT64, PDL_ULongLong)
+      case MAT_T_SINGLE:
+        if (datatype == PDL_B) COPY(PDL_Float, PDL_Byte) else COPY(PDL_Float, PDL_Float)
+        break;
+      default:
+        free(which_data);
+        free(vals_data);
+        return "matvar_sparse_to_pdls: Unknown type of data.";
+    }
+#undef COPY_TYPE
+#undef COPY
+  PDL_Indx dims[2] = {2, n};
+  *which = my_pdl_wrap(which_data, PDL_IND, dims, 2, delete_matvar_to_pdl_data, 0);
+  *vals = my_pdl_wrap(vals_data, datatype, dims + 1, 1, delete_matvar_to_pdl_data, 0);
+  return NULL;
+}
+
 size_t matvar_nelem(const matvar_t *matvar) {
   size_t n = 1;
   int i;

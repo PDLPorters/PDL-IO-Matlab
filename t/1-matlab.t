@@ -109,21 +109,6 @@ like $@, qr/No matlab class/, 'unsupported type throws';
 eval { matlab_write('tst.mat', indx(1,2)) };
 like $@, qr/indx.*convert/, 'indx throws';
 
-{ # a file with all sorts of variables
-  my ($dir) = glob 'matio-*/test/datasets' or die "no matio test datasets found";
-  my $mat = PDL::IO::Matlab->new("$dir/matio_test_cases_compressed_le.mat", '<');
-  my %errors;
-  local $SIG{__WARN__} = sub {}; # unsupported values inside structs and cells
-  while (1) {
-    my ($err) = eval { $mat->read_next };
-    if ($@) { $errors{$1}++ if $@ =~ /matvar_to_pdl: (.*?)\.? at /; next }
-    last if $err;
-  }
-  $mat->close;
-  ok $errors{"No pdl data type corresponding to matlab data class '$_'"}, "reading $_ throws"
-    for 'Sparse Array';
-}
-
 if (PDL::IO::Matlab::_have_hdf5()) {
   matlab_write('tst.mat', 'MAT73', zeroes(10));
   ($x) = matlab_read('tst.mat');

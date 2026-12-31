@@ -263,13 +263,26 @@ a struct array with one element from a 1x1 struct, so that is a hash reference.
 
 A reference to an array, also if there is only one element.
 
+=item sparse array
+
+A L<PDL::CCS::Nd> object, which is not an ndarray. This needs L<PDL::CCS> 1.24.1
+or later, which is not installed with this module. Without it, sparse arrays are
+treated like the unsupported types below.
+
+The object always has two dimensions, also for C<1xn> and C<nx1>, and has no header, so
+use the name that L</B<read_next>> returns in list context. C<< $s->decode >> gives
+an ndarray with all elements, C<< $s->whichND >> and C<< $s->whichVals >> only the
+elements that are not zero. The values are C<byte> for C<logical>, C<float> or C<cfloat>
+for C<single>, otherwise C<double> or C<cdouble>. As of version 1.24.1, matrix multiplication
+in L<PDL::CCS> ignores the imaginary part of complex values.
+
 =back
 
 C<1xn> and C<nx1> cell and struct arrays give a flat array. With more dimensions,
 or with C<< onedr => 0 >>, the arrays are nested: C<c{2,3}> in Matlab is
 C<< $c->[1][2] >>, like C<< $x->at(1,2) >> for an ndarray.
 
-Sparse arrays, objects and function handles are not supported.
+Objects and function handles are not supported.
 Inside a struct or cell array they are replaced by C<undef> with a warning, otherwise
 an exception is thrown.
 
@@ -434,6 +447,32 @@ sub close {
     my $self = shift;
    _mat_close($self->get_handle() );
    $self;
+}
+
+# Called by matvar_sparse_to_sv in matvar_to_sv.c. Returns an object, or a string
+# with the reason why there is none.
+my $ccs_error;
+sub _make_ccs {
+    my ($which, $vals, @dims) = @_;
+    local ($@, $SIG{__DIE__});
+    if (!defined $ccs_error) {
+        $ccs_error = '';
+        if (!eval { require PDL::CCS::Nd; PDL::CCS::Nd->VERSION('1.24.1'); 1 }) {
+            $ccs_error = 'Sparse Array: this needs PDL::CCS 1.24.1 or later';
+            $ccs_error .= ": $@" if $@ !~ m{^Can't locate PDL/CCS/Nd\.pm };
+        }
+    }
+    my $error = $ccs_error;
+    if (!$error) {
+        my $ccs = eval {
+            PDL::CCS::Nd->newFromWhich($which, $vals, missing => 0,
+                pdims => PDL->pdl(PDL::indx(), \@dims));
+        };
+        return $ccs if defined $ccs;
+        $error = "Sparse Array: $@";
+    }
+    $error =~ s/\s+\z//;
+    $error;
 }
 
 =head2 B<read_next>
@@ -1015,7 +1054,9 @@ if (err) {
   barf("PDL::IO::Matlab::read_next: \'%s\': %s", SvPV_nolen(name), err);
 }
 SV * value;
+PUTBACK; /* this can call Perl code, which can move the stack */
 err = matvar_to_sv(aTHX_ matvar, onedr, &value);
+SPAGAIN;
 Mat_VarFree(matvar);
 if (err) barf("PDL::IO::Matlab::read_next: \'%s\': %s", SvPV_nolen(name), err);
 EXTEND(SP, 2);

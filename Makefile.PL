@@ -116,6 +116,9 @@ distcleanall: distclean
 
 $hash{META_MERGE} = {
   "meta-spec" => { version => 2 },
+  prereqs => {
+    runtime => { recommends => { 'PDL::CCS' => '1.24.1' } }, # to read sparse arrays
+  },
   resources => {
     bugtracker  => {web=>'https://github.com/PDLPorters/PDL-IO-Matlab/issues'},
     repository  => {

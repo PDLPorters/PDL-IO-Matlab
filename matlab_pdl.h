@@ -21,6 +21,7 @@ void extra_matio_print_all_var_info(mat_t *matfp, int printdata);
 size_t matvar_nelem(const matvar_t *matvar);
 int matvar_is_empty(const matvar_t *matvar);
 char *matvar_to_pdl(matvar_t *matvar, int onedr, pdl **ndarray);
+char *matvar_sparse_to_pdls(const matvar_t *matvar, pdl **which, pdl **vals);
 char *read_next_matvar(mat_t *matfp, matvar_t **matvar);
 char *read_matvar_path(mat_t *matfp, char **path, int npath, matvar_t **top,
                        matvar_t **matvar, int *bad);

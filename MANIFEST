@@ -564,4 +564,5 @@ README
 README.pod
 t/1-matlab.t
 t/2-structs-cells.t
+t/3-sparse.t
 typemap
