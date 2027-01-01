@@ -70,7 +70,9 @@ static char *matvar_sparse_to_sv(pTHX_ const matvar_t *matvar, SV **sv) {
   PUTBACK;
   FREETMPS;
   LEAVE;
-  return SvROK(*sv) ? NULL : SvPV_nolen(sv_2mortal(*sv)); /* not an object: the reason */
+  if (SvROK(*sv)) return NULL;
+  sv_2mortal(*sv); /* not inside SvPV_nolen, a macro that can evaluate its argument twice */
+  return SvPV_nolen(*sv); /* not an object: the reason */
 }
 
 static SV *matvar_element_to_sv(pTHX_ matvar_t *matvar, size_t index, int onedr) {
