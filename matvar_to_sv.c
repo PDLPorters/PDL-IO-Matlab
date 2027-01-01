@@ -43,6 +43,38 @@ static char *matvar_char_to_sv(pTHX_ const matvar_t *matvar, SV **sv) {
   return NULL;
 }
 
+static SV *pdl_to_mortal_sv(pTHX_ pdl *p) {
+  SV *sv = sv_newmortal();
+  PDL->SetSV_PDL(sv, p);
+  return sv;
+}
+
+/* The object is made in Perl, by _make_ccs in matlab.pd */
+static char *matvar_sparse_to_sv(pTHX_ const matvar_t *matvar, SV **sv) {
+  pdl *which, *vals;
+  char *err = matvar_sparse_to_pdls(matvar, &which, &vals);
+  if (err) return err;
+  dSP;
+  ENTER;
+  SAVETMPS;
+  PUSHMARK(SP);
+  EXTEND(SP, 4);
+  PUSHs(pdl_to_mortal_sv(aTHX_ which));
+  PUSHs(pdl_to_mortal_sv(aTHX_ vals));
+  PUSHs(sv_2mortal(newSVuv(matvar->dims[0])));
+  PUSHs(sv_2mortal(newSVuv(matvar->dims[1])));
+  PUTBACK;
+  call_pv("PDL::IO::Matlab::_make_ccs", G_SCALAR);
+  SPAGAIN;
+  *sv = newSVsv(POPs);
+  PUTBACK;
+  FREETMPS;
+  LEAVE;
+  if (SvROK(*sv)) return NULL;
+  sv_2mortal(*sv); /* not inside SvPV_nolen, a macro that can evaluate its argument twice */
+  return SvPV_nolen(*sv); /* not an object: the reason */
+}
+
 static SV *matvar_element_to_sv(pTHX_ matvar_t *matvar, size_t index, int onedr) {
   matvar_t **data = matvar->data;
   if (matvar->class_type == MAT_C_CELL)
@@ -95,6 +127,8 @@ char *matvar_to_sv(pTHX_ matvar_t *matvar, int onedr, SV **sv) {
   }
   else if (matvar->class_type == MAT_C_CHAR)
     return matvar_char_to_sv(aTHX_ matvar, sv);
+  else if (matvar->class_type == MAT_C_SPARSE)
+    return matvar_sparse_to_sv(aTHX_ matvar, sv);
   else if (matvar->class_type == MAT_C_STRUCT || matvar->class_type == MAT_C_CELL) {
     *sv = matvar_container_to_sv(aTHX_ matvar, onedr);
     return NULL;
